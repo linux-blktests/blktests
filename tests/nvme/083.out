@@ -1,0 +1,4 @@
+Running nvme/083
+expected 'nvme nvm-id-ctrl' failure
+expected 'nvme nvm-id-ns' failure
+Test complete

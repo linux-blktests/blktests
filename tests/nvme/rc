@@ -115,6 +115,15 @@ _require_nvme_cli_tls() {
 	return 0
 }
 
+_require_nvme_cli_no_retries() {
+	if ! _nvme_run "id ctrl" --help 2>&1 |
+			grep --quiet -- "--no-retries"; then
+		SKIP_REASONS+=("nvme doesn't support --no-retries option")
+		return 1
+	fi
+	return 0
+}
+
 _require_nvme_cli_sed() {
 	if ! nvme sed help &> /dev/null; then
 		SKIP_REASONS+=("nvme doesn't support sed plugin")
