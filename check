@@ -302,6 +302,29 @@ _output_status() {
 	echo "]"
 }
 
+_write_json_test_run() {
+	local device
+
+	if [[ "${TEST_DEV:-}" ]]; then
+		device="$(basename "$TEST_DEV")"
+	elif [[ "${TEST_DEV_ARRAY:-}" ]]; then
+		local dev
+		local -a devs
+		for dev in "${TEST_DEV_ARRAY[@]}"; do
+			devs+=("${dev##*/}")
+		done
+		device="${devs[*]}"
+	fi
+
+	_write_json_entry "$TEST_NAME" \
+		"${TEST_RUN["status"]}" \
+		"${TEST_RUN["description"]}" \
+		"${TEST_RUN["runtime"]}" \
+		"${TEST_RUN["reason"]:-}" \
+		"${TEST_RUN["exit_status"]:-}" \
+		"$device"
+}
+
 _output_skip_reasons()
 {
 	for reason in "${SKIP_REASONS[@]}"; do
@@ -559,6 +582,7 @@ _call_test() {
 
 	_write_test_run
 	_output_test_run
+	_write_json_test_run
 
 	if [[ ${TEST_RUN["status"]} = fail ]]; then
 		case "${TEST_RUN["reason"]}" in
@@ -802,6 +826,8 @@ _check_and_call_test_device() {
 			if [[ -v SKIP_REASONS ]]; then
 				_output_notrun "$TEST_NAME"
 				_unload_modules
+				_write_json_entry "$TEST_NAME" "not run" \
+					"$DESCRIPTION" "" "" "" ""
 				return 0
 			fi
 
@@ -1001,6 +1027,8 @@ _run_group() {
 		group_requires
 		if [[ -v SKIP_REASONS ]]; then
 			_output_notrun "${group}/***"
+			_write_json_entry "${group}/***" "not run" "" "" "" \
+				"" ""
 			return 0
 		fi
 	fi
@@ -1015,6 +1043,8 @@ _run_group() {
 			group_device_requires
 			if [[ -v SKIP_REASONS ]]; then
 				_output_notrun "${group}/*** => $(basename "$TEST_DEV")"
+				_write_json_entry "${group}/***" "not run" "" "" \
+					"" "" "$(basename "$TEST_DEV")"
 				unset "TEST_DEVS[$i]"
 				unset SKIP_REASONS
 			fi
@@ -1038,6 +1068,8 @@ _run_group() {
 				group_device_requires
 				if [[ -v SKIP_REASONS ]]; then
 					_output_notrun "${group}/*** => $(basename "$TEST_DEV")"
+					_write_json_entry "${group}/***" "not run" "" \
+						"" "" "" "$(basename "$TEST_DEV")"
 					unset "devs[$i]"
 					unset "sysfs_dirs[$i]"
 					unset SKIP_REASONS
@@ -1099,9 +1131,152 @@ declare -a TEST_DEV_ARRAY
 declare -A TEST_DEV_ARRAY_SYSFS_DIRS
 declare -A TEST_CASE_DEV_ARRAY
 declare -A TEST_CASE_DEV_ARRAY_SYSFS_DIRS
+
+declare JSON_OUTPUT_FILE
+declare JSON_OUTPUT_TEMP
+# plain text file with single number for JSON array comma placement
+declare COUNTER_FILE
+
+_init_json_output() {
+	[[ -z $JSON_OUTPUT ]] && return
+
+	JSON_OUTPUT_FILE="$JSON_OUTPUT"
+	if ! : > "$JSON_OUTPUT_FILE"; then
+		_error "cannot write JSON output file $JSON_OUTPUT_FILE"
+	fi
+	JSON_OUTPUT_TEMP=$(mktemp --tmpdir blktests_json_XXXXXX)
+	COUNTER_FILE=$(mktemp --tmpdir blktests_counter_XXXXXX)
+
+	# Create/truncate the JSON file and write opening structure
+	echo '{' > "$JSON_OUTPUT_TEMP"
+	echo '  "results": [' >> "$JSON_OUTPUT_TEMP"
+
+	echo "0" > "$COUNTER_FILE"
+}
+
+_finalize_json_output() {
+	[[ -z $JSON_OUTPUT ]] && return
+
+	# Close the results array
+	echo '  ]' >> "$JSON_OUTPUT_TEMP"
+	# Close the JSON object
+	echo '}' >> "$JSON_OUTPUT_TEMP"
+
+	cp "$JSON_OUTPUT_TEMP" "$JSON_OUTPUT_FILE"
+	rm -f "$COUNTER_FILE" "$JSON_OUTPUT_TEMP"
+}
+
+_inc_counter() {
+	local counter
+
+	counter=$(<"$COUNTER_FILE")
+	((counter++))
+	echo "$counter" > "$COUNTER_FILE"
+	echo "$counter"
+}
+
+_add_json_entry() {
+	local counter=$1
+	local json_entry="$2"
+
+	# Add comma to previous entry if not the first entry
+	if ((counter > 1 )); then
+		# Add comma after the previous closing brace
+		sed -i '$ s/}/},/' "$JSON_OUTPUT_TEMP"
+	fi
+
+	echo "$json_entry" >> "$JSON_OUTPUT_TEMP"
+}
+
+_json_escape() {
+	local s="$1"
+	s=${s//\\/\\\\}
+	s=${s//\"/\\\"}
+	s=${s//$'\t'/\\t}
+	s=${s//$'\r'/\\r}
+	s=${s//$'\n'/\\n}
+	printf '%s' "$s"
+}
+
+_write_json_entry() {
+	local test_name="$1"
+	local status="$2"
+	local description="$3"
+	local runtime="$4"
+	local reason="$5"
+	local exit_status="$6"
+	local device="$7"
+	local counter
+	local json_entry
+	local separator
+	local skip_reason
+
+	[[ -z $JSON_OUTPUT ]] && return
+
+	counter=$(_inc_counter)
+
+	json_entry="    {
+      \"name\": \"$(_json_escape "$test_name")\""
+
+	if [[ -n ${COND_DESC:-} ]]; then
+		json_entry+=","
+		json_entry+="
+      \"condition\": \"$(_json_escape "$COND_DESC")\""
+	fi
+
+	json_entry+=",
+      \"status\": \"$(_json_escape "$status")\",
+      \"description\": \"$(_json_escape "$description")\""
+
+	if [[ -n $runtime ]]; then
+		json_entry+=","
+		json_entry+="
+      \"runtime_in_seconds\": ${runtime%s}"
+	fi
+
+	if [[ -n $reason ]]; then
+		json_entry+=","
+		json_entry+="
+      \"reason\": \"$(_json_escape "$reason")\""
+	fi
+
+	if [[ -n $exit_status ]]; then
+		json_entry+=","
+		json_entry+="
+      \"exit_status\": $exit_status"
+	fi
+
+	if [[ -n $device ]]; then
+		json_entry+=","
+		json_entry+="
+      \"device\": \"$(_json_escape "$device")\""
+	fi
+
+	if [[ $status == "not run" && -v SKIP_REASONS ]]; then
+		json_entry+=","
+		json_entry+="
+      \"skip_reasons\": ["
+		separator=
+		for skip_reason in "${SKIP_REASONS[@]}"; do
+			json_entry+="$separator
+        \"$(_json_escape "$skip_reason")\""
+			separator=,
+		done
+		json_entry+="
+      ]"
+	fi
+
+	json_entry+="
+    }"
+
+	_add_json_entry "$counter" "$json_entry"
+}
+
 _check() {
 	# shellcheck disable=SC2034
 	SRCDIR="$(realpath src)"
+
+	_init_json_output
 
 	local test_dev test_name
 	local -a all_test_devs_in_array
@@ -1167,6 +1342,8 @@ _check() {
 		(($? != 0)) && ret=1
 	fi
 
+	_finalize_json_output
+
 	return $ret
 }
 
@@ -1222,6 +1399,7 @@ Test runs:
 			 failure affect the exit status; TEST may be
 			 followed by ':' and conditions, e.g.
 			 nvme/004:tr=rdma
+  -j, --json=FILE	 write test results in JSON format to the given file
 
 Miscellaneous:
   -c, --config=FILE	 load configuration from FILE instead of the default
@@ -1244,7 +1422,7 @@ Miscellaneous:
 
 _check_dependencies
 
-if ! TEMP=$(getopt -o 'do:q::x:i:c:th' --long 'device-only,quick::,exclude:,ignore-failure:,output:,config:,cmd-trace,help' -n "$0" -- "$@"); then
+if ! TEMP=$(getopt -o 'do:q::x:i:c:j:th' --long 'device-only,quick::,exclude:,ignore-failure:,output:,config:,json:,cmd-trace,help' -n "$0" -- "$@"); then
 	exit 1
 fi
 
@@ -1278,6 +1456,10 @@ while true; do
 		'-i'|'--ignore-failure')
 			# shellcheck disable=SC2190
 			OPTION_IGNORE_FAILURE+=("$2")
+			shift 2
+			;;
+		'-j'|'--json')
+			OPTION_JSON="$2"
 			shift 2
 			;;
 		'-c'|'--config')
@@ -1315,6 +1497,8 @@ fi
 DEVICE_ONLY="${OPTION_DEVICE_ONLY:-${DEVICE_ONLY:-0}}"
 
 OUTPUT="${OPTION_OUTPUT:-${OUTPUT:-results}}"
+
+JSON_OUTPUT="${OPTION_JSON:-${JSON_OUTPUT:-}}"
 
 QUICK_RUN="${OPTION_QUICK_RUN:-${QUICK_RUN:-0}}"
 if [[ -n $OPTION_QUICK_RUN && $OPTION_QUICK_RUN -ne 0 ]]; then

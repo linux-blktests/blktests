@@ -136,6 +136,37 @@ passing the `-d` command line option or setting the `DEVICE_ONLY` variable.
 DEVICE_ONLY=1
 ```
 
+### JSON Report
+
+Use `-j FILE` or `--json=FILE` to write test results in JSON format. The output
+file can also be specified with the `JSON_OUTPUT` configuration variable.
+
+```json
+{
+  "results": [
+    {
+      "name": "meta/001",
+      "status": "pass",
+      "description": "test description",
+      "runtime_in_seconds": 0.123
+    },
+    {
+      "name": "nvme/004",
+      "condition": "tr=loop",
+      "status": "not run",
+      "description": "test description",
+      "skip_reasons": [
+        "missing required command",
+        "unsupported transport"
+      ]
+    }
+  ]
+}
+```
+
+The `condition` field appears for tests run under conditions such as
+`tr=loop`, and `skip_reasons` is an array.
+
 ### Zoned Block Device
 
 To run test cases for zoned block devices, set the `RUN_ZONED_TESTS` variable.
