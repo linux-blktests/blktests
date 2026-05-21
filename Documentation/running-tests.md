@@ -139,7 +139,9 @@ DEVICE_ONLY=1
 ### JSON Report
 
 Use `-j FILE` or `--json=FILE` to write test results in JSON format. The output
-file can also be specified with the `JSON_OUTPUT` configuration variable.
+file can also be specified with the `JSON_OUTPUT` configuration variable. Use
+`-s` or `--stats` to print summary statistics to stdout, or set the `STATS`
+configuration variable.
 
 ```json
 {
@@ -160,7 +162,14 @@ file can also be specified with the `JSON_OUTPUT` configuration variable.
         "unsupported transport"
       ]
     }
-  ]
+  ],
+  "summary": {
+    "total": 2,
+    "passed": 1,
+    "failed": 0,
+    "not run": 1,
+    "time_in_seconds": 0.123
+  }
 }
 ```
 
