@@ -171,6 +171,18 @@ configuration variable.
     "time_in_seconds": 0.123
   }
 }
+
+### Dmesg Exceptions
+
+Blktests checks dmesg outputs during each test case run, and report failure of
+the test case run if any unexpected words are found in the output, such as
+"BUG:" or "WARNING:". Sometimes it's useful ignore specific dmesg messages,
+because the messages are known and expected. In such a case, users can specify
+the keywords to ignore in the array DMESG_IGNORE. The lines in dmesg that
+matches one of the keywords are ignored and do not cause the test case failure.
+
+```sh
+DMESG_IGNORE=("at cleanup_srcu_struct")
 ```
 
 The `condition` field appears for tests run under conditions such as
