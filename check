@@ -417,6 +417,7 @@ _register_test_cleanup() {
 _cleanup() {
 	if [[ -v TEST_CLEANUP ]]; then
 		${TEST_CLEANUP}
+		unset TEST_CLEANUP
 	fi
 
 	if [[ "${TMPDIR:-}" ]]; then
