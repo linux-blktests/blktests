@@ -159,14 +159,14 @@ _require_remote_nvme_target() {
 # optional commands or e.g. tls, see Documentation/running-tests.md. The
 # local target has all of them.
 _have_nvme_target_control_feature() {
-	local features
+	local features feature
 
 	if [[ -z "${nvme_target_control}" ]]; then
 		return 0
 	fi
 	features=" $("${nvme_target_control}" config --show-features) "
-	# shellcheck disable=SC2076 # match the feature literally
-	[[ "${features}" =~ " $1 " ]]
+	feature=" $1 "
+	[[ "${features}" =~ $feature ]]
 }
 
 # Check if the target supports the DH-HMAC-CHAP hash or DH group, e.g. sha384
