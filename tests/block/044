@@ -46,8 +46,10 @@ _test_rules()
 	xfs_io -d -c 'pread -q 8192 8192' /dev/"$dev"
 
 	echo "Testing invalid rules"
-	echo "op=READ,status=IOERR" > "$debugfs_file"
-	echo "add,op=READ,status=EIO,start=32" > "$debugfs_file"
+	{
+		echo "op=READ,status=IOERR" > "$debugfs_file"
+		echo "add,op=READ,status=EIO,start=32" > "$debugfs_file"
+	} 2>&1 | sed 's/^[^:]*: line [0-9]*: //'
 	_exit_scsi_debug
 }
 
