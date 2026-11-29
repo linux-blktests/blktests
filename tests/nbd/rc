@@ -42,6 +42,8 @@ _have_nbd_netlink() {
 }
 
 _wait_for_nbd_connect() {
+	local i sz
+
 	for ((i = 0; i < 3; i++)); do
 		sz=$(lsblk --raw --noheadings -o SIZE /dev/nbd0)
 		if [ "$sz" != "0B"  ]; then
@@ -53,6 +55,8 @@ _wait_for_nbd_connect() {
 }
 
 _wait_for_nbd_disconnect() {
+	local i
+
 	for ((i = 0; i < 3; i++)); do
 		if [[ ! -e /sys/kernel/debug/nbd/nbd0/tasks ]]; then
 			return 0
