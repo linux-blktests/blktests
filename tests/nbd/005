@@ -1,0 +1,199 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0+
+# Copyright (C) 2026 Google LLC
+#
+# Measure the random read and random write IOPS of an NBD device that is backed
+# by a null_blk device. Use a Unix domain socket for the NBD connections if
+# supported by nbd-client and nbd-server and TCP otherwise.
+
+. tests/nbd/rc
+. common/null_blk
+
+DESCRIPTION="measure NBD read and write IOPS with null_blk as backing device"
+TIMED=1
+
+requires() {
+	_have_nbd
+	_have_null_blk
+	_have_fio
+}
+
+# Whether both nbd-client and nbd-server support Unix domain sockets:
+# nbd-client must support the -unix or -u option and nbd-server must recognize
+# the "unixsock" configuration option. Some nbd-client versions only mention -u
+# in their help text. Since nbd-server does not report which configuration
+# options it supports, look for the option name in the nbd-server executable.
+_nbd_have_unix_socket() {
+	local server
+
+	nbd-client --help 2>&1 |
+		grep --quiet --extended-regexp -- \
+		     '(^|[^[:alnum:]-])-u(nix)?([^[:alnum:]-]|$)' || return 1
+	server=$(type -P nbd-server) || return 1
+	grep --text --word-regexp --quiet unixsock "$server"
+}
+
+# Undo those setup steps of test() that have been completed. Uses the local
+# variables of test() via dynamic scoping.
+cleanup() {
+	local -i j
+	local pid
+
+	if ((nbd_connected)); then
+		nbd-client -d "$nbd_dev" >> "$FULL" 2>&1
+		_wait_for_nbd_disconnect
+	fi
+	if [[ -s "$pid_file" ]]; then
+		pid=$(<"$pid_file")
+		kill -SIGTERM "$pid"
+		# Wait until nbd-server has exited such that it no longer keeps
+		# the null_blk device open.
+		for ((j = 0; j < 100; j++)); do
+			kill -0 "$pid" 2>/dev/null || break
+			sleep .1
+		done
+	fi
+	rm -f "$pid_file" "$sock"
+	udevadm settle
+	_exit_null_blk
+}
+
+test() {
+	local nullb=nullb1 nullb_dev=/dev/nullb1 nbd_dev=/dev/nbd0
+	local sock="${TMPDIR}/nbd.sock" pid_file="${TMPDIR}/nbd.pid"
+	local conf="${TMPDIR}/nbd.conf"
+	local -i nr_cpus nr_conns i use_unix=0
+	local -a connect_args
+	# Setup progress, used by cleanup().
+	local -i nbd_connected=0
+
+	echo "Running ${TEST_NAME}"
+
+	nr_cpus=$(nproc)
+	nr_conns=$((nr_cpus < 16 ? nr_cpus : 16))
+
+	# Create a null_blk device via configfs that is tuned for maximum IOPS:
+	# no memory backing, immediate completion and one hardware queue per
+	# CPU. _configure_null_blk loads the null_blk driver if necessary.
+	local nullb_params=(
+		blocksize=4096
+		completion_nsec=0
+		hw_queue_depth=1024
+		irqmode=0
+		memory_backed=0
+		queue_mode=2
+		size=1024	# MiB
+		submit_queues="$nr_cpus"
+		power=1
+	)
+	if ! _configure_null_blk "$nullb" "${nullb_params[@]}"; then
+		echo "Configuring null_blk failed"
+		cleanup
+		return 1
+	fi
+	# nbd-server opens the exported device without O_DIRECT. Disable
+	# readahead such that each NBD read causes a single 4 KiB read of the
+	# null_blk device.
+	if ! _write_queue_sched none "/sys/block/${nullb}/queue/scheduler" ||
+	   ! grep --quiet '\[none\]' "/sys/block/${nullb}/queue/scheduler" ||
+	   ! echo 0 > "/sys/block/${nullb}/queue/read_ahead_kb"; then
+		echo "Configuring the ${nullb} request queue failed"
+		cleanup
+		return 1
+	fi
+
+	_nbd_have_unix_socket && use_unix=1
+
+	{
+		echo "[generic]"
+		echo "allowlist=true"
+		if ((use_unix)); then
+			echo "unixsock=${sock}"
+		fi
+		echo "[export]"
+		echo "exportname=${nullb_dev}"
+	} > "$conf"
+	cat "$conf" >> "$FULL"
+
+	if ! nbd-server -p "$pid_file" -C "$conf" >> "$FULL" 2>&1; then
+		echo "Starting nbd-server failed"
+		cleanup
+		return 1
+	fi
+
+	# Wait until nbd-server listens on the Unix domain socket. Fall back to
+	# TCP if the Unix domain socket does not show up.
+	if ((use_unix)); then
+		for ((i = 0; i < 100; i++)); do
+			[[ -S "$sock" ]] && break
+			sleep .1
+		done
+		if ((i >= 100)); then
+			echo "${sock} did not appear; falling back to TCP" >> "$FULL"
+			use_unix=0
+		fi
+	fi
+	if ((use_unix)); then
+		echo "Using Unix domain socket ${sock}" >> "$FULL"
+		connect_args=(-unix "$sock")
+	else
+		echo "Using TCP socket" >> "$FULL"
+		connect_args=(localhost)
+		for ((i = 0; i < 100; i++)); do
+			nbd-client -l localhost >> "$FULL" 2>&1 && break
+			sleep .1
+		done
+		if ((i >= 100)); then
+			echo "Timeout while waiting for nbd-server"
+			cleanup
+			return 1
+		fi
+	fi
+
+	# Use -connections instead of -C because some nbd-client versions
+	# do not declare that -C takes an argument and pass a NULL pointer
+	# to strtol() if -C is used.
+	nbd_connected=1
+	if ! nbd-client -L -N export -connections "$nr_conns" -b 4096 \
+	     "${connect_args[@]}" "$nbd_dev" >> "$FULL" 2>&1 ||
+	   ! _wait_for_nbd_connect; then
+		echo "Connecting to nbd-server failed"
+		cleanup
+		return 1
+	fi
+	udevadm settle
+
+	# Measure the read and write IOPS twice: once with a single job and
+	# queue depth one and once with the parameters that maximize the IOPS.
+	# _run_fio passes --group_reporting=1 and --runtime="$TIMEOUT" to fio.
+	: "${TIMEOUT:=60}"
+	_divide_timeout 4
+
+	local fio_params=(
+		--bs=4k
+		--direct=1
+		--filename="$nbd_dev"
+		--ioengine=io_uring
+		--ioscheduler=none
+		--norandommap
+		--time_based=1
+	)
+	local rw numjobs iodepth numjobs_iodepth
+	# Some test environments disable io_uring by default.
+	_io_uring_enable
+	for numjobs_iodepth in "1 1" "${nr_conns} 64"; do
+		read -r numjobs iodepth <<< "$numjobs_iodepth"
+		FIO_PERF_PREFIX="numjobs=${numjobs} iodepth=${iodepth} "
+		for rw in read write; do
+			FIO_PERF_FIELDS=("${rw} iops")
+			_fio_perf --name="nbd-${rw}-iops" --rw="rand${rw}" \
+				  --numjobs="$numjobs" --iodepth="$iodepth" \
+				  "${fio_params[@]}"
+		done
+	done
+	_io_uring_restore
+
+	cleanup
+
+	echo "Test complete"
+}
