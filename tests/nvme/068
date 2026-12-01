@@ -65,6 +65,14 @@ test() {
 	nvmedev=$(_find_nvme_dev "${def_subsysnqn}")
 	ns=$(_find_nvme_ns "${def_subsys_uuid}")
 	refcnt_orig=$(_module_use_count nvme_core)
+
+	# Check if delayed_removal_secs is exists and writable
+	if [[ -n "${ns}" && ! -w "/sys/block/${ns}/delayed_removal_secs" ]]; then
+		SKIP_REASONS+=("missing delayed_removal_secs feature")
+		_nvme_disconnect_ctrl "${nvmedev}"
+		_nvmet_target_cleanup
+		return 1
+	fi
 	echo 5 > "/sys/block/${ns}/delayed_removal_secs"
 	_nvme_disconnect_ctrl "${nvmedev}"
 	ns=$(_find_nvme_ns "${def_subsys_uuid}")
