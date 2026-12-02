@@ -34,10 +34,12 @@ requires() {
 	fi
 }
 
-# Start block I/O tracing with filter "$1".
+# Start block I/O tracing with filter "$1". This function must be run in the
+# background, since it replaces the calling process with cat. The caller can
+# keep the PID of the cat process so that it can kill it.
 trace_block_io() {
 	if [ -e /sys/kernel/tracing/tracing_on ]; then
-		(
+		{
 			set -e
 			cd /sys/kernel/tracing
 			lsof -t trace_pipe | xargs -r kill
@@ -59,8 +61,8 @@ trace_block_io() {
 			done
 			echo 1 > tracing_on
 			echo "Tracing has been enabled" >>"$FULL"
-			cat trace_pipe > "${FULL%.full}-block-trace.txt"
-		)
+			exec cat trace_pipe > "${FULL%.full}-block-trace.txt"
+		}
 	fi
 }
 
