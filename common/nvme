@@ -16,7 +16,10 @@ def_local_wwnn="0x10001100aa000001"
 def_local_wwpn="0x20001100aa000001"
 def_hostid="0f01fb42-9f7f-4856-b0b3-51e60b8de349"
 def_hostnqn="nqn.2014-08.org.nvmexpress:uuid:${def_hostid}"
+# default timeout in seconds for _rport functions,
+# _nvmet_passthru_target_connect and _nvmf_wait_for_state
 export def_check_timeout=10
+export def_timeout=10 # default timeout in 0.1s
 export def_subsysnqn="blktests-subsystem-1"
 export def_subsys_uuid="91fdba0d-f87b-4c25-b80f-db7be1418b9e"
 export def_nsid="1"
@@ -718,6 +721,7 @@ _nvme_disconnect_ctrl() {
 	local ctrl="$1"
 	local subsysnqn="$def_subsysnqn"
 	local no_wait=false
+	local -i timeout="$def_timeout"
 
 	shift
 
@@ -730,6 +734,10 @@ _nvme_disconnect_ctrl() {
 			--no-wait)
 				no_wait=true
 				shift 1
+				;;
+			--timeout)
+				timeout="$2"
+				shift 2
 				;;
 			*)
 				echo "WARNING: unknown argument: $1"
@@ -749,7 +757,7 @@ _nvme_disconnect_ctrl() {
 		fi
 
 		if [[ ${no_wait} = false ]]; then
-			for ((i = 0; i < 10; i++)); do
+			for ((i = 0; i < timeout; i++)); do
 				_nvme_ctrl_ready "${ctrl}" "${subsysnqn}"
 				if [[ $? -eq 1 ]]; then
 					break
@@ -766,11 +774,12 @@ _nvme_disconnect_ctrl() {
 
 _nvme_wait_subsys_removed() {
 	local subsysnqn="$def_subsysnqn"
+	local timeout="$def_timeout"
 
 	for subsyspath in /sys/class/nvme-subsystem/*; do
 		_subsysnqn=$(cat "${subsyspath}/subsysnqn" 2> /dev/null)
 		if [ "$subsysnqn" == "$_subsysnqn" ]; then
-			for ((i = 0; i < 10; i++)); do
+			for ((i = 0; i < timeout; i++)); do
 				if [ ! -d "$subsyspath" ]; then
 					return 0
 				fi
@@ -812,6 +821,7 @@ _nvme_connect_subsys() {
 	local subsysnqn="$def_subsysnqn"
 	local hostnqn="$def_hostnqn"
 	local hostid="$def_hostid"
+	local timeout="$def_timeout"
 	local hostkey=""
 	local ctrlkey=""
 	local nr_io_queues=""
@@ -880,6 +890,10 @@ _nvme_connect_subsys() {
 				;;
 			--ctrl-loss-tmo)
 				ctrl_loss_tmo="$2"
+				shift 2
+				;;
+			--timeout)
+				timeout="$2"
 				shift 2
 				;;
 			--no-wait)
@@ -993,17 +1007,17 @@ _nvme_connect_subsys() {
 
 		ctrldev=$(echo "${connect}" | sed -n 's/.*device.:.\(nvme[0-9]*\)./\1/p')
 		udevadm settle
-		for ((i = 0; i < 10; i++)); do
+		for ((i = 0; i < timeout; i++)); do
 			_nvme_ctrl_ready "${ctrldev}" "${subsysnqn}" && break
 			sleep .1
 		done
-		[ $i -eq 10 ] && ret=1
+		[ $i -eq timeout ] && ret=1
 		if [[ ${no_wait_ns} = false ]]; then
-			for ((i = 0; i < 10; i++)); do
+			for ((i = 0; i < timeout; i++)); do
 				_nvme_ns_ready "${subsysnqn}" && break
 				sleep .1
 			done
-			[ $i -eq 10 ] && ret=2
+			[ $i -eq timeout ] && ret=2
 		fi
 
 	fi
@@ -1255,7 +1269,7 @@ _remove_nvmet_port() {
 # "created" or "removed".
 _nvmf_wait_for_ns() {
 	local ns
-	local timeout="5"
+	local timeout="$def_timeout"
 	local uuid="$1"
 	local condition="$2"
 
@@ -1278,10 +1292,9 @@ _nvmf_wait_for_ns() {
 }
 
 _nvmf_wait_for_state() {
-	local def_state_timeout=5
 	local subsys_name="$1"
 	local state="$2"
-	local timeout="${3:-$def_state_timeout}"
+	local -i timeout="${3:-$def_check_timeout}"
 	local nvmedev
 	local state_file
 	local start_time

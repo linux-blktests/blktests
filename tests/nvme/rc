@@ -407,13 +407,17 @@ _nvmet_passthru_target_setup() {
 
 _nvmet_passthru_target_connect() {
 	local subsysnqn="$def_subsysnqn"
-	local timeout="5"
+	local timeout="$def_check_timeout"
 	local count="0"
 
 	while [[ $# -gt 0 ]]; do
 		case $1 in
 			--subsysnqn)
 				subsysnqn="$2"
+				shift 2
+				;;
+			--timeout)
+				timeout="$2"
 				shift 2
 				;;
 			*)
