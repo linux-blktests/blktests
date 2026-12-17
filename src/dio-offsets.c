@@ -570,8 +570,12 @@ static void test_max_vector_limits()
 	iovpb = logical_block_size / dma_alignment;
 	iov_size = logical_block_size / iovpb;
 
+	/*
+	 * A vector of a whole logical block is a valid I/O on its own, even
+	 * when the virt_boundary splits the write at each vector.
+	 */
 	if ((pagesize  / iov_size) < 256 &&
-	    iov_size >= virt_boundary)
+	    (iov_size >= virt_boundary || iovpb == 1))
 		should_fail = false;
 
 	for (i = 0; i < vecs; i++) {
