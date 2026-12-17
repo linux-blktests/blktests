@@ -604,7 +604,7 @@ static void test_max_vector_limits()
 
 	for (i = 0; i < vecs; i++) {
 		offset = i * iov_size * 2;
-		compare(in_buf + offset, out_buf + offset, logical_block_size / 2);
+		compare(in_buf + offset, out_buf + offset, iov_size);
 	}
 }
 
