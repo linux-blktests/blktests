@@ -698,7 +698,7 @@ static void test_invalid_dma_vector_length()
 	iov[3].iov_base = in_buf + max_bytes * 12;
 	iov[3].iov_len = max_bytes - max_bytes / 2;
 
-	ret = pwritev(test_fd, iov, vecs, 0);
+	ret = preadv(test_fd, iov, vecs, 0);
 	if (ret < 0)
 		err(EXIT_FAILURE, "%s: failed to read buf", __func__);
 
