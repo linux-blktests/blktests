@@ -1,0 +1,80 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0+
+# Copyright (C) 2026 Western Digital Corporation or its affiliates.
+#
+# I/O priority tracing is opt-in. Check that traces taken without --ioprio,
+# with both the v1 and the v2 trace protocol, carry no I/O priority and that
+# the default blkparse output keeps its old layout. Also check that --ioprio
+# is refused together with the v1 protocol, which cannot carry it.
+
+. tests/blktrace/rc
+. common/null_blk
+. common/fio
+
+DESCRIPTION="blktrace output without --ioprio is unchanged"
+QUICK=1
+
+requires() {
+	_have_null_blk
+	_have_blktrace_ioprio_userspace
+	_have_fio_ver 3 36
+}
+
+# $1: trace name, remaining arguments are passed to blktrace
+trace_without_ioprio() {
+	local name=$1
+	shift
+
+	_blktrace_start "$dev" "$name" "$@" || return 1
+	_ioprio_read_job "$dev" be 4 5 1 || echo "fio failed"
+	_blktrace_stop
+
+	_blkparse "$name" --format="%a %S %i\n" > "$TMPDIR/${name}.fmt"
+	_blkparse "$name" > "$TMPDIR/${name}.default"
+	cat "$TMPDIR/${name}.default" >> "$FULL"
+
+	awk -v name="$name" '
+	FNR == NR {
+		if ($1 ~ /^[QGIDC]$/) {
+			events++
+			if ($3 != "-")
+				bad++
+		}
+		next
+	}
+	# Old layout: "maj,min cpu seq time pid act rwbs sector + n [comm]"
+	$6 ~ /^[QDC]$/ && / \+ / {
+		if ($8 ~ /^[0-9]+$/ && $9 == "+")
+			dflt++
+		else
+			bad++
+	}
+	END {
+		printf "%s: events=%d default=%d mismatch=%d\n", name,
+		       (events > 0), (dflt > 0), bad
+	}' "$TMPDIR/${name}.fmt" "$TMPDIR/${name}.default"
+}
+
+test() {
+	echo "Running ${TEST_NAME}"
+
+	local dev=/dev/nullb1
+
+	if ! _configure_null_blk nullb1 size=1024 power=1; then
+		return 1
+	fi
+	echo none > /sys/block/nullb1/queue/scheduler
+
+	trace_without_ioprio v2 --trace-version=2
+	trace_without_ioprio v1 --trace-version=1
+
+	if timeout 10 blktrace --dev="$dev" --output-dir="$TMPDIR" \
+		--output=v1ioprio --stopwatch=1 --trace-version=1 --ioprio \
+		>> "$FULL" 2>&1; then
+		echo "--ioprio with --trace-version=1 was accepted"
+	fi
+
+	_exit_null_blk
+
+	echo "Test complete"
+}
