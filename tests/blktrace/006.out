@@ -1,0 +1,4 @@
+Running blktrace/006
+blk_ioprio=1: issue=N without=0 match=N unknown=0
+blk_ioprio=0: issue=N without=N match=0 unknown=0
+Test complete

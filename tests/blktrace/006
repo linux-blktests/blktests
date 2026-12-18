@@ -1,0 +1,78 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0+
+# Copyright (C) 2026 Western Digital Corporation or its affiliates.
+#
+# Check the I/O priority output of the ftrace blk tracer. With the blk_ioprio
+# tracer option set, events carry the "class,hint,level" token after the RWBS
+# column. Without it the output must be unchanged. In neither case may the
+# trace contain "Unknown action" entries, which would show that the
+# __BLK_TA_IOPRIO action flag is not masked when decoding actions.
+
+. tests/blktrace/rc
+. common/null_blk
+. common/fio
+
+DESCRIPTION="blk ftrace tracer prints I/O priorities and CDL hints"
+QUICK=1
+
+requires() {
+	_have_null_blk
+	_have_fio_ver 3 36
+	if _have_tracefs &&
+	   [[ ! -e /sys/kernel/debug/tracing/options/blk_ioprio ]]; then
+		SKIP_REASONS+=("blk tracer has no blk_ioprio option")
+	fi
+}
+
+# $1: value of the blk_ioprio option
+trace_ioprio() {
+	local opt=$1 lines
+
+	echo 0 > "$trace_dir/tracing_on"
+	echo > "$trace_dir/trace"
+	echo "$opt" > "$trace_dir/options/blk_ioprio"
+	echo 1 > "$trace_dir/tracing_on"
+	_ioprio_read_job "$dev" be 4 5 1 || echo "fio failed"
+	echo 0 > "$trace_dir/tracing_on"
+
+	lines=$(grep --invert-match '^#' "$trace_dir/trace")
+	echo "$lines" >> "$FULL"
+	echo "blk_ioprio=${opt}:" \
+		"issue=$(grep --count --extended-regexp ' D +[A-Z]+ ' <<< "$lines")" \
+		"without=$(grep --extended-regexp ' D +[A-Z]+ ' <<< "$lines" |
+			   grep --count --invert-match --extended-regexp \
+				' D +[A-Z]+ [a-z]+,[0-9]+,[0-7] ')" \
+		"match=$(grep --count --extended-regexp ' D +[A-Z]+ be,5,4 ' \
+			 <<< "$lines")" \
+		"unknown=$(grep --count 'Unknown action' <<< "$lines")" |
+		sed --regexp-extended 's/(issue|without|match)=[1-9][0-9]*/\1=N/g'
+}
+
+test() {
+	echo "Running ${TEST_NAME}"
+
+	local trace_dir=/sys/kernel/debug/tracing
+	local dev=/dev/nullb1
+
+	if ! _configure_null_blk nullb1 size=1024 power=1; then
+		return 1
+	fi
+	echo none > /sys/block/nullb1/queue/scheduler
+
+	echo 0 > "$trace_dir/tracing_on"
+	echo nop > "$trace_dir/current_tracer"
+	echo 1 > /sys/block/nullb1/trace/enable
+	echo blk > "$trace_dir/current_tracer"
+
+	trace_ioprio 1
+	trace_ioprio 0
+
+	echo 0 > "$trace_dir/tracing_on"
+	echo nop > "$trace_dir/current_tracer"
+	echo > "$trace_dir/trace"
+	echo 0 > /sys/block/nullb1/trace/enable
+
+	_exit_null_blk
+
+	echo "Test complete"
+}
