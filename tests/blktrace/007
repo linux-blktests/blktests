@@ -1,0 +1,85 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0+
+# Copyright (C) 2026 Western Digital Corporation or its affiliates.
+#
+# Check that the bio and request based block tracepoints report the I/O
+# priority, including the CDL hint, as "class,hint,level".
+
+. tests/blktrace/rc
+. common/null_blk
+. common/fio
+
+DESCRIPTION="block tracepoints report I/O priorities and CDL hints"
+QUICK=1
+
+requires() {
+	_have_null_blk
+	_have_tracefs
+	_have_fio_ver 3 36
+	if _have_tracepoint block/block_bio_queue &&
+	   ! grep --quiet 'ioprio;' \
+		/sys/kernel/debug/tracing/events/block/block_bio_queue/format; then
+		SKIP_REASONS+=("block_bio_queue has no ioprio field")
+	fi
+	_have_tracepoint block/block_getrq
+	_have_tracepoint block/block_rq_issue
+	_have_tracepoint block/block_rq_complete
+}
+
+EVENTS=(block_bio_queue block_getrq block_rq_issue block_rq_complete)
+
+test() {
+	echo "Running ${TEST_NAME}"
+
+	local trace_dir=/sys/kernel/debug/tracing
+	local dev=/dev/nullb1 devt ev hint lines
+
+	if ! _configure_null_blk nullb1 size=1024 power=1; then
+		return 1
+	fi
+	echo none > /sys/block/nullb1/queue/scheduler
+
+	# Kernel dev_t encoding used by the tracepoints.
+	devt=$(( ($(stat --dereference --format='%t' "$dev" | sed 's/^/0x/') << 20) |
+		 $(stat --dereference --format='%T' "$dev" | sed 's/^/0x/') ))
+
+	echo 0 > "$trace_dir/tracing_on"
+	echo nop > "$trace_dir/current_tracer"
+	echo > "$trace_dir/trace"
+	for ev in "${EVENTS[@]}"; do
+		echo "dev == ${devt}" > "$trace_dir/events/block/${ev}/filter"
+		echo 1 > "$trace_dir/events/block/${ev}/enable"
+	done
+	echo 1 > "$trace_dir/tracing_on"
+
+	for hint in 1 7; do
+		_ioprio_read_job "$dev" be 4 "$hint" "$hint" || echo "fio failed"
+	done
+
+	echo 0 > "$trace_dir/tracing_on"
+	lines=$(grep --invert-match '^#' "$trace_dir/trace")
+	echo "$lines" >> "$FULL"
+
+	for ev in "${EVENTS[@]}"; do
+		echo 0 > "$trace_dir/events/block/${ev}/enable"
+		echo 0 > "$trace_dir/events/block/${ev}/filter"
+	done
+	echo > "$trace_dir/trace"
+
+	for ev in "${EVENTS[@]}"; do
+		for hint in 1 7; do
+			echo "${ev} be,${hint},4:" \
+			     "$(grep --count --extended-regexp \
+					" ${ev}: .* be,${hint},4 " <<< "$lines" |
+				sed --regexp-extended 's/^[1-9][0-9]*$/N/')"
+		done
+		echo "${ev} without ioprio:" \
+		     "$(grep --extended-regexp " ${ev}: " <<< "$lines" |
+			grep --count --invert-match --extended-regexp \
+				' [a-z]+,[0-9]+,[0-7] ')"
+	done
+
+	_exit_null_blk
+
+	echo "Test complete"
+}

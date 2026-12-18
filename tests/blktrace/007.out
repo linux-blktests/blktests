@@ -1,0 +1,14 @@
+Running blktrace/007
+block_bio_queue be,1,4: N
+block_bio_queue be,7,4: N
+block_bio_queue without ioprio: 0
+block_getrq be,1,4: N
+block_getrq be,7,4: N
+block_getrq without ioprio: 0
+block_rq_issue be,1,4: N
+block_rq_issue be,7,4: N
+block_rq_issue without ioprio: 0
+block_rq_complete be,1,4: N
+block_rq_complete be,7,4: N
+block_rq_complete without ioprio: 0
+Test complete
