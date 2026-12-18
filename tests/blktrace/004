@@ -1,0 +1,107 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0+
+# Copyright (C) 2026 Western Digital Corporation or its affiliates.
+#
+# Check that blktrace --ioprio records the I/O priority of bio and request
+# based events in the v2 trace format. Every SCSI command duration limit (CDL)
+# hint (IOPRIO_HINT_DEV_DURATION_LIMIT_1..7), no hint, and the RT and IDLE
+# classes are covered. The hint is passed through the block layer as is, so no
+# CDL capable device is needed for this.
+
+. tests/blktrace/rc
+. common/null_blk
+. common/fio
+
+DESCRIPTION="blktrace records I/O priorities and CDL hints"
+QUICK=1
+
+requires() {
+	_have_null_blk
+	_have_src_program blktrace-setup
+	_have_blktrace_ioprio_userspace
+	_have_fio_ver 3 36
+}
+
+# "class level hint" per job, job i reads 64k at offset i MiB
+JOBS=(
+	"be 4 0"
+	"be 4 1"
+	"be 4 2"
+	"be 4 3"
+	"be 4 4"
+	"be 4 5"
+	"be 4 6"
+	"be 4 7"
+	"rt 1 3"
+	"idle 0 2"
+)
+
+test() {
+	echo "Running ${TEST_NAME}"
+
+	local dev=/dev/nullb1 i class level hint
+
+	if ! _configure_null_blk nullb1 size=1024 power=1; then
+		return 1
+	fi
+	echo none > /sys/block/nullb1/queue/scheduler
+
+	if ! _require_blktrace_ioprio_kernel "$dev"; then
+		_exit_null_blk
+		return 0
+	fi
+
+	if ! _blktrace_start "$dev" ioprio --ioprio; then
+		_exit_null_blk
+		return 1
+	fi
+
+	for i in "${!JOBS[@]}"; do
+		read -r class level hint <<< "${JOBS[$i]}"
+		if ! _ioprio_read_job "$dev" "$class" "$level" "$hint" "$i"; then
+			echo "fio ${JOBS[$i]} failed"
+		fi
+	done
+
+	_blktrace_stop
+
+	_blkparse ioprio --format="%a %S %i\n" > "$TMPDIR/fmt"
+	_blkparse ioprio > "$TMPDIR/default"
+	cat "$TMPDIR/default" >> "$FULL"
+
+	for i in "${!JOBS[@]}"; do
+		read -r class level hint <<< "${JOBS[$i]}"
+		awk -v idx="$i" -v want="${class},${hint},${level}" '
+		FNR == NR {
+			# "%a %S %i" output, 2048 sectors per MiB
+			if ($1 ~ /^[QGIDC]$/ && int($2 / 2048) == idx) {
+				if ($3 == want)
+					ok[$1]++
+				else
+					bad++
+			}
+			next
+		}
+		# Default output: the ioprio token follows the RWBS column.
+		$6 == "D" && int($9 / 2048) == idx {
+			if ($8 == want)
+				dflt++
+			else
+				bad++
+		}
+		END {
+			printf "%s: queue=%d issue=%d complete=%d default=%d mismatch=%d\n",
+			       want, (ok["Q"] > 0), (ok["D"] > 0),
+			       (ok["C"] > 0), (dflt > 0), bad
+		}' "$TMPDIR/fmt" "$TMPDIR/default"
+	done
+
+	# Plug and unplug events have no bio, so they must not carry an ioprio.
+	awk '$1 ~ /^(P|U|UT)$/ && $3 != "-" { n++ }
+	     END { printf "plug/unplug events with ioprio: %d\n", n }' \
+		"$TMPDIR/fmt"
+
+	_exit_null_blk
+
+	echo "Test complete"
+}

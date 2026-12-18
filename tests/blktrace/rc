@@ -37,3 +37,75 @@ _require_blktrace_ioprio_kernel() {
 	fi
 	return 0
 }
+
+# Start blktrace in the background on whole disk $1, writing to
+# "$TMPDIR/$2.blktrace.*". The remaining arguments are passed to blktrace.
+# Returns once the trace is running.
+_blktrace_start() {
+	local dev=$1 name=$2 debugfs_dir i
+	shift 2
+
+	debugfs_dir=/sys/kernel/debug/block/$(basename "$(realpath "$dev")")
+	blktrace --dev="$dev" --output-dir="$TMPDIR" --output="$name" "$@" \
+		>> "$FULL" 2>&1 &
+	BLKTRACE_PID=$!
+
+	for ((i = 0; i < 100; i++)); do
+		if ! kill -0 "$BLKTRACE_PID" 2>/dev/null; then
+			wait "$BLKTRACE_PID"
+			echo "blktrace $* failed to start ($?)"
+			unset BLKTRACE_PID
+			return 1
+		fi
+		if compgen -G "${debugfs_dir}/trace[0-9]*" > /dev/null; then
+			# Give blktrace time to issue BLKTRACESTART.
+			sleep 0.5
+			return 0
+		fi
+		sleep 0.1
+	done
+
+	echo "timed out waiting for blktrace to start"
+	_blktrace_stop
+	return 1
+}
+
+_blktrace_stop() {
+	if [[ -n "$BLKTRACE_PID" ]]; then
+		kill -INT "$BLKTRACE_PID" 2>/dev/null
+		wait "$BLKTRACE_PID" 2>/dev/null
+		unset BLKTRACE_PID
+	fi
+}
+
+# Run blkparse quietly on trace $1 in $TMPDIR. Remaining arguments are passed
+# to blkparse.
+_blkparse() {
+	local name=$1
+	shift
+
+	blkparse --quiet --input-directory="$TMPDIR" --input="$name" "$@" \
+		2>> "$FULL"
+}
+
+# Run a small direct read job with I/O priority $2 (class), $3 (level) and
+# $4 (hint) on $1, starting at MiB offset $5. Remaining arguments are passed to
+# fio. The resulting ioprio is printed by the kernel and blkparse as the token
+# "class,hint,level".
+_ioprio_read_job() {
+	local dev=$1 class=$2 level=$3 hint=$4 offset_mb=$5 prioclass
+	shift 5
+
+	case "$class" in
+	rt) prioclass=1 ;;
+	be) prioclass=2 ;;
+	idle) prioclass=3 ;;
+	*) echo "bad class $class"; return 1 ;;
+	esac
+
+	fio --name="ioprio-${class}-${level}-${hint}" --filename="$dev" \
+		--rw=read --bs=4k --size=64k --offset="${offset_mb}M" \
+		--direct=1 --ioengine=psync --numjobs=1 \
+		--prioclass="$prioclass" --prio="$level" --priohint="$hint" \
+		"$@" >> "$FULL" 2>&1
+}

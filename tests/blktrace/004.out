@@ -1,0 +1,13 @@
+Running blktrace/004
+be,0,4: queue=1 issue=1 complete=1 default=1 mismatch=0
+be,1,4: queue=1 issue=1 complete=1 default=1 mismatch=0
+be,2,4: queue=1 issue=1 complete=1 default=1 mismatch=0
+be,3,4: queue=1 issue=1 complete=1 default=1 mismatch=0
+be,4,4: queue=1 issue=1 complete=1 default=1 mismatch=0
+be,5,4: queue=1 issue=1 complete=1 default=1 mismatch=0
+be,6,4: queue=1 issue=1 complete=1 default=1 mismatch=0
+be,7,4: queue=1 issue=1 complete=1 default=1 mismatch=0
+rt,3,1: queue=1 issue=1 complete=1 default=1 mismatch=0
+idle,2,0: queue=1 issue=1 complete=1 default=1 mismatch=0
+plug/unplug events with ioprio: 0
+Test complete
