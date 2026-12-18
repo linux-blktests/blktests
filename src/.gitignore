@@ -2,6 +2,7 @@
 /bio-bounce-read
 /bio-full-trim
 /bio-trim-pin-leak
+/blktrace-setup
 /dio-fallback-race
 /dio-offsets
 /discontiguous-io

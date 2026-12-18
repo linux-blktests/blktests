@@ -11,3 +11,29 @@ group_requires() {
 	_have_blktrace
 	_have_program blkparse
 }
+
+# blk_user_trace_setup2.flags bit requesting I/O priority recording.
+BLKTRACE_FLAG_IOPRIO=$((1 << 0))
+
+# Check that the blktrace user space tools support I/O priority tracing.
+_have_blktrace_ioprio_userspace() {
+	if ! blktrace 2>&1 | grep --quiet -- '--ioprio'; then
+		SKIP_REASONS+=("blktrace does not support --ioprio")
+		return 1
+	fi
+	return 0
+}
+
+# Check that the kernel accepts BLKTRACE_FLAG_IOPRIO for BLKTRACESETUP2 on
+# block device $1. This needs an existing device, so call it from test() or
+# test_device().
+_require_blktrace_ioprio_kernel() {
+	local ret
+
+	ret=$("$SRCDIR/blktrace-setup" "$1" v2 "$BLKTRACE_FLAG_IOPRIO")
+	if [[ "$ret" != 0 ]]; then
+		SKIP_REASONS+=("kernel does not support BLKTRACE_FLAG_IOPRIO (${ret})")
+		return 1
+	fi
+	return 0
+}

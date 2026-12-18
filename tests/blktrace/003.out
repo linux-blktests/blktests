@@ -1,0 +1,8 @@
+Running blktrace/003
+v1: 0
+v2 no flags: 0
+v2 ioprio: 0
+v2 unknown flag: -22
+v2 ioprio + unknown flag: -22
+v2 all unknown flags: -22
+Test complete

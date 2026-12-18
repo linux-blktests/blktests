@@ -17,6 +17,7 @@ C_TARGETS := \
 	bio-bounce-read \
 	bio-full-trim \
 	bio-trim-pin-leak \
+	blktrace-setup \
 	dio-offsets \
 	loblksize \
 	loop_get_status_null \

@@ -1,0 +1,51 @@
+#!/bin/bash
+# SPDX-License-Identifier: GPL-3.0+
+# Copyright (C) 2026 Western Digital Corporation or its affiliates.
+#
+# Check the BLKTRACESETUP2 flags ABI: BLKTRACE_FLAG_IOPRIO is accepted, unknown
+# flag bits are still rejected with -EINVAL and the existing v1 and v2 setups
+# without flags keep working.
+
+. tests/blktrace/rc
+. common/null_blk
+
+DESCRIPTION="blktrace setup flags ABI for I/O priority tracing"
+QUICK=1
+
+requires() {
+	_have_null_blk
+	_have_src_program blktrace-setup
+}
+
+# $1: label, $2: v1 or v2, $3: setup flags (v2 only)
+try_setup() {
+	local label=$1
+	shift
+
+	echo "${label}: $("$SRCDIR/blktrace-setup" "$dev" "$@")"
+}
+
+test() {
+	echo "Running ${TEST_NAME}"
+
+	local dev=/dev/nullb1
+
+	if ! _configure_null_blk nullb1 power=1; then
+		return 1
+	fi
+
+	if _require_blktrace_ioprio_kernel "$dev"; then
+		try_setup "v1" v1
+		try_setup "v2 no flags" v2 0
+		try_setup "v2 ioprio" v2 "$BLKTRACE_FLAG_IOPRIO"
+		try_setup "v2 unknown flag" v2 $((1 << 31))
+		try_setup "v2 ioprio + unknown flag" v2 \
+			$((BLKTRACE_FLAG_IOPRIO | (1 << 31)))
+		try_setup "v2 all unknown flags" v2 \
+			$((0xffffffff & ~BLKTRACE_FLAG_IOPRIO))
+	fi
+
+	_exit_null_blk
+
+	echo "Test complete"
+}
