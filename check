@@ -555,6 +555,9 @@ _call_test() {
 		fi
 		popd >/dev/null || return
 		TEST_RUN["runtime"]="$(cat "${seqres}.runtime")"
+		if [[ ${TEST_RUN["runtime"]} =~ ^([0-9]+)\.:00s$ ]]; then
+			TEST_RUN["runtime"]="$((10#${BASH_REMATCH[1]} + 1)).000s"
+		fi
 		rm -f "${seqres}.runtime"
 
 		_cleanup
@@ -1231,7 +1234,7 @@ _update_stat() {
 	esac
 
 	# Add runtime to total
-	if [[ -n $runtime ]]; then
+	if _is_valid_runtime "$runtime"; then
 		_add_runtime "$runtime"
 	fi
 }
@@ -1318,6 +1321,10 @@ _json_escape() {
 	printf '%s' "$s"
 }
 
+_is_valid_runtime() {
+	[[ $1 =~ ^[0-9]+(\.[0-9]+)?s$ ]]
+}
+
 _write_json_entry() {
 	local test_name="$1"
 	local status="$2"
@@ -1350,8 +1357,13 @@ _write_json_entry() {
 
 	if [[ -n $runtime ]]; then
 		json_entry+=","
-		json_entry+="
+		if _is_valid_runtime "$runtime"; then
+			json_entry+="
       \"runtime_in_seconds\": ${runtime%s}"
+		else
+			json_entry+="
+      \"runtime_in_seconds\": null"
+		fi
 	fi
 
 	if [[ -n $reason ]]; then
